@@ -1,7 +1,7 @@
 import { createTaskQueue } from '../utils/taskQueue';
 import { createBatchUpdates } from '../utils/batchUpdates';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { loadImageAsset, disposeImageAsset } from '../utils/imageAssets';
+import { getPreviewMetadata, loadImageAsset, disposeImageAsset } from '../utils/imageAssets';
 
 function imageAssetsReducer(state, action) {
     switch (action.type) {
@@ -9,19 +9,9 @@ function imageAssetsReducer(state, action) {
             return { ...state, ...Object.fromEntries(action.entries) };
 
         case 'prune': {
-            let hasChanges = false;
-            const nextState = {};
-
-            Object.entries(state).forEach(([id, asset]) => {
-                if (action.activeIds.has(id)) {
-                    nextState[id] = asset;
-                    return;
-                }
-
-                hasChanges = true;
-            });
-
-            return hasChanges ? nextState : state;
+            const nextState = { ...state };
+            for (const id of action.removedIds) delete nextState[id];
+            return nextState;
         }
 
         default:
@@ -112,7 +102,7 @@ export function useImageAssets(images, { onError, onToast }) {
     useEffect(() => {
         const nextActiveIds = new Set(images.map((image) => image.id));
         activeImageIdsRef.current = nextActiveIds;
-        dispatchImageAssets({ type: 'prune', activeIds: nextActiveIds });
+        const removedIds = [];
         notifiedFailedImageIdsRef.current.forEach((id) => {
             if (!nextActiveIds.has(id)) {
                 notifiedFailedImageIdsRef.current.delete(id);
@@ -121,10 +111,15 @@ export function useImageAssets(images, { onError, onToast }) {
 
         for (const [id, asset] of imageAssetCacheRef.current.entries()) {
             if (!nextActiveIds.has(id)) {
+                removedIds.push(id);
                 updates.remove(id);
                 disposeImageAsset(asset);
                 imageAssetCacheRef.current.delete(id);
             }
+        }
+
+        if (removedIds.length) {
+            dispatchImageAssets({ type: 'prune', removedIds });
         }
 
         for (const [id, controller] of imageLoadControllersRef.current.entries()) {
@@ -142,22 +137,12 @@ export function useImageAssets(images, { onError, onToast }) {
         });
     }, [images, ensureImageAsset, updates]);
 
-    const loadedImages = useMemo(() => {
-        return images.map((image) => {
-            const asset = imageAssets[image.id];
-
-            return {
-                ...image,
-                width: asset?.width ?? null,
-                height: asset?.height ?? null,
-            };
-        });
-    }, [images, imageAssets]);
-
-    const pendingImageCount = loadedImages.filter((image) => image.width == null || image.height == null).length;
+    const { loadedImages, pendingImageCount, failedIds } = useMemo(
+        () => getPreviewMetadata(images, imageAssets),
+        [images, imageAssets]
+    );
     const hasPendingImageMetadata = pendingImageCount > 0;
-    const failedImageCount = loadedImages.filter((image) => imageAssets[image.id]?.status === 'error').length;
-    const allImagesFailedToLoad = images.length > 0 && !hasPendingImageMetadata && failedImageCount === images.length;
+    const allImagesFailedToLoad = images.length > 0 && !hasPendingImageMetadata && failedIds.length === images.length;
 
     useEffect(() => {
         if (allImagesFailedToLoad) {
@@ -172,30 +157,18 @@ export function useImageAssets(images, { onError, onToast }) {
     }, [allImagesFailedToLoad, onError]);
 
     useEffect(() => {
-        const failedImages = loadedImages.filter((image) => {
-            const asset = imageAssets[image.id];
-            return asset?.status === 'error' && !notifiedFailedImageIdsRef.current.has(image.id);
-        });
-
-        if (failedImages.length === 0) {
-            return;
+        let newFailures = 0;
+        for (const id of failedIds) {
+            if (!notifiedFailedImageIdsRef.current.has(id)) {
+                notifiedFailedImageIdsRef.current.add(id);
+                newFailures++;
+            }
         }
 
-        failedImages.forEach((image) => {
-            notifiedFailedImageIdsRef.current.add(image.id);
-        });
-
-        if (allImagesFailedToLoad) {
-            return;
+        if (newFailures && !allImagesFailedToLoad) {
+            onToast?.(`${newFailures}件の画像を読み込めませんでした`, 'info');
         }
-
-        onToast?.(
-            failedImages.length === 1
-                ? '1件の画像を読み込めませんでした'
-                : `${failedImages.length}件の画像を読み込めませんでした`,
-            'info'
-        );
-    }, [allImagesFailedToLoad, imageAssets, loadedImages, onToast]);
+    }, [allImagesFailedToLoad, failedIds, onToast]);
 
     const getAsset = useCallback((id) => imageAssetCacheRef.current.get(id), []);
     const isActive = useCallback(() => isMountedRef.current, []);

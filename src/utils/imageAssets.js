@@ -1,6 +1,23 @@
 const IMAGE_BITMAP_TIMEOUT_MS = 1500;
 const IMAGE_LOAD_TIMEOUT_MS = 5000;
 
+export function getPreviewMetadata(images, assets) {
+    let pendingImageCount = 0;
+    const failedIds = [];
+    for (const { id } of images) {
+        const asset = assets[id];
+        if (asset?.width == null || asset.height == null) pendingImageCount++;
+        if (asset?.status === 'error') failedIds.push(id);
+    }
+
+    // Only progress and errors are visible until every image has dimensions.
+    const loadedImages = pendingImageCount ? [] : images.map((image) => {
+        const { width, height } = assets[image.id];
+        return { ...image, width, height };
+    });
+    return { loadedImages, pendingImageCount, failedIds };
+}
+
 export function disposeImageAsset(asset) {
     const drawable = asset?.drawable;
     if (!drawable) {

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { Trash2, X } from 'lucide-react';
 import { DndContext, KeyboardSensor, PointerSensor, useSensor, useSensors, rectIntersection } from '@dnd-kit/core';
 import { SortableContext, sortableKeyboardCoordinates, rectSortingStrategy } from '@dnd-kit/sortable';
@@ -30,7 +30,7 @@ function loadDismissedDragDeleteHint() {
     }
 }
 
-export default function PreviewCanvas({
+function PreviewCanvas({
     images,
     settings,
     onReorder,
@@ -60,6 +60,9 @@ export default function PreviewCanvas({
 
     const zoomControls = usePreviewZoom(layout, hasPendingImageMetadata);
     const { scrollAreaRef, zoom } = zoomControls;
+    const imageCells = useMemo(() => layout.cells.map((cell) => (
+        <SortableImage key={cell.image.id} id={cell.image.id} cell={cell} zoom={zoom} />
+    )), [layout.cells, zoom]);
     useImageExport({ images, settings, backgroundFillColor, ensureImageAsset, getAsset, isActive, onError, onToast, onErrorClear, onSaveActionChange });
 
     const sensors = useSensors(
@@ -197,9 +200,7 @@ export default function PreviewCanvas({
                                     items={imageIds}
                                     strategy={rectSortingStrategy}
                                 >
-                                    {layout.cells.map((cell) => (
-                                        <SortableImage key={cell.image.id} id={cell.image.id} cell={cell} zoom={zoom} />
-                                    ))}
+                                    {imageCells}
                                 </SortableContext>
                             </DndContext>
                         </div>
@@ -209,3 +210,5 @@ export default function PreviewCanvas({
         </div>
     );
 }
+
+export default memo(PreviewCanvas);
